@@ -1,5 +1,17 @@
 let s:vim_dir = $HOME . "/.vim"
 let s:vim_sdir = s:vim_dir . "/sessions"
+
+function! s:FindSessionEnv(file)
+    if filereadable(a:file)
+        for l in readfile(a:file)
+            if l =~? '^let\s\+PYTERM_pythonEnv\s*='
+                return matchstr(l, '=\s*\zs.*')
+            endif
+        endfor
+    endif
+    return ""
+endfunction
+
 function! s:OpenSession()
     let entry = getline('.')
     let entry = matchstr(entry, '^[^ ]\+')  " strip annotations
@@ -9,6 +21,27 @@ function! s:OpenSession()
     else
         echohl ErrorMsg
         echo 'Session not found: ' . fullpath
+        echohl None
+    endif
+endfunction
+
+function! s:DeleteSession()
+    let entry = getline('.')
+    let entry = matchstr(entry, '^[^ ]\+')  " strip annotations
+    let fullpath = s:session_dir . '/' . entry
+
+    if filereadable(fullpath)
+        let confirm = confirm("Delete session '" . entry . "'?", "&Yes\n&No", 1)
+        if confirm == 1
+            call delete(fullpath)
+            " Refresh session list
+            silent! call <SID>ListSessions()
+        else
+            echo "Cancelled."
+        endif
+    else
+        echohl ErrorMsg
+        echo "Session not found: " . fullpath
         echohl None
     endif
 endfunction
@@ -33,15 +66,8 @@ function! s:ListSessions()
     let display_list = []
     for s in sessions
         let file = s:session_dir . '/' . s
-        let pyterm = ''
-        if filereadable(file)
-            for l in readfile(file)
-                if l =~? '^let\s\+PYTERM_pythonEnv\s*='
-                    let pyterm = matchstr(l, '=\s*\zs.*')
-                    break
-                endif
-            endfor
-        endif
+        let pyterm = s:FindSessionEnv(file)
+
         if pyterm != ''
             call add(display_list, s . '  [pyterm=' . pyterm . ']')
         else
@@ -66,16 +92,38 @@ function! s:ListSessions()
 
     " Key map
     nnoremap <silent> <buffer> <CR> :call <SID>OpenSession()<CR>
+    nnoremap <silent> <buffer> d :call <SID>DeleteSession()<CR>
 endfunction
 
 
 command! Mex call <SID>ListSessions()
 
-function! StartSession()
+function! StartSession(session_name='')
+    if empty(a:session_name) && !empty(v:this_session)
+        execute 'mksession!' fnameescape(v:this_session)
+        echo 'Session saved to: ' . v:this_session 
+        return
+    endif
     set sessionoptions+=globals
-    let g:session_name = "my_session"
-    let session_path = s:vim_sdir . "/Session1.vim"
-    execute 'mksession! ' . session_path
+    let g:manager_active = 1
+    if empty(a:session_name)
+        " auto-generate numbered session name
+        let counter = 1
+        while filereadable(s:vim_sdir . '/Session' . counter . '.vim')
+            let counter += 1
+        endwhile
+        let session_path = s:vim_sdir . '/Session' . counter . '.vim'
+    else
+        let session_path = s:vim_sdir . '/' . a:session_name . '.vim'
+    endif
+
+    call mkdir(s:vim_sdir, 'p')
+    execute 'mksession!' fnameescape(session_path)
+    echo 'Session saved to: ' . session_path
 endfunction
 
+function! StopSession()
+    let g:manager_active = 1
+endfunction
 
+command! -nargs=? Manage call StartSession(<f-args>)
